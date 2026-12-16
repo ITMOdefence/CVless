@@ -1,8 +1,3 @@
-"""HTTP contract checks with real JPEG decoding and a lightweight estimator.
-
-The neural models are outside these tests: create_app already accepts an
-estimator, so the HTTP request/response path can be checked independently.
-"""
 import io
 import struct
 import unittest
@@ -18,14 +13,14 @@ class HttpContractTests(unittest.TestCase):
         output = io.BytesIO()
         Image.new("RGB", (4, 3), "white").save(output, format="JPEG")
         self.jpeg = output.getvalue()
-        self.persons = [{"bbox_px": [0, 0, 4, 3], "score": None,
+        self.results = [{"bbox_px": [0, 0, 4, 3], "score": None,
                          "position": {"range_m": 6.2, "azimuth_deg": 12.4,
                                       "method": "monocular_depth"}}]
 
         def estimate(image):
             self.assertEqual(image.mode, "RGB")
             self.assertEqual(image.size, (4, 3))
-            return self.persons
+            return self.results
 
         self.client = TestClient(create_app(estimate))
         self.client.__enter__()
@@ -37,12 +32,23 @@ class HttpContractTests(unittest.TestCase):
         return self.client.post("/v1/detect", content=self.jpeg if content is None else content,
                                 headers=headers)
 
+    def test_no_detector(self):
+        with TestClient(create_app()) as client:
+            response = client.post("/v1/detect", content=self.jpeg,
+                                   headers={"Content-Type": "image/jpeg"})
+            self.assertEqual(response.status_code, 501)
+            with client.websocket_connect("/v1/detect/ws") as ws:
+                ws.send_bytes(struct.pack("!Q", 42) + self.jpeg)
+                self.assertEqual(ws.receive_json(), {
+                    "frame_id": "42", "error": {"status": 501, "detail": response.json()["detail"]}
+                })
+
     def test_request_without_frame_header_gets_generated_id(self):
         response = self.post()
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertRegex(body["frame_id"], r"^[0-9a-f]{32}$")
-        self.assertEqual(body["persons"], self.persons)
+        self.assertEqual(body["persons"], self.results)
 
     def test_generated_id_is_different_for_each_request(self):
         first, second = self.post(), self.post()
@@ -55,7 +61,7 @@ class HttpContractTests(unittest.TestCase):
             with self.subTest(frame_id=frame_id):
                 response = self.post({"X-Frame-Id": frame_id})
                 self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(response.json(), {"frame_id": frame_id, "persons": self.persons})
+                self.assertEqual(response.json(), {"frame_id": frame_id, "persons": self.results})
 
     def test_explicit_empty_frame_header_remains_invalid(self):
         response = self.post({"X-Frame-Id": ""})
@@ -87,7 +93,7 @@ class HttpContractTests(unittest.TestCase):
             for frame_id in (42, 43):
                 websocket.send_bytes(struct.pack("!Q", frame_id) + self.jpeg)
                 self.assertEqual(websocket.receive_json(),
-                                 {"frame_id": str(frame_id), "persons": self.persons})
+                                 {"frame_id": str(frame_id), "persons": self.results})
 
 
 if __name__ == "__main__":

@@ -1,8 +1,4 @@
 fastapi>=0.115,<1
 uvicorn>=0.55,<1
 websockets>=15,<16
-mediapipe>=0.10.32,<0.11
-opencv-contrib-python>=4.11,<5
-numpy>=1.26,<3
 pillow>=11.3
-depth_pro_2 @ git+https://github.com/apple-aiml-research/ml-depth-pro-2.git@aa389cbb0b74341664ed663a0966c859905cd6c0

@@ -1,7 +1,6 @@
 import argparse
 import io
 import struct
-from pathlib import Path
 from uuid import uuid4
 
 import uvicorn
@@ -30,7 +29,7 @@ def decode_jpeg(payload):
         raise HTTPException(400, "Invalid JPEG") from exc
 
 
-def create_app(estimate):
+def create_app(estimate=None):
     app = FastAPI(title="CVless")
     inference = Lock()
 
@@ -41,8 +40,11 @@ def create_app(estimate):
             raise HTTPException(503, "Server is processing another frame") from exc
 
     async def estimate_frame(frame_id, jpeg):
-        persons = await run_in_threadpool(lambda: estimate(decode_jpeg(jpeg)))
-        return {"frame_id": frame_id, "persons": persons}
+        image = await run_in_threadpool(decode_jpeg, jpeg)
+        if estimate is None:
+            raise HTTPException(501, "Detector is not configured")
+        results = await run_in_threadpool(estimate, image)
+        return {"frame_id": frame_id, "persons": results}
 
     @app.get("/healthz")
     async def health():
@@ -120,31 +122,11 @@ def main():
     parser = argparse.ArgumentParser(description="CVless HTTP and WebSocket server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--pose-model", type=Path,
-                        default=Path(__file__).with_name("models") / "pose_landmarker_lite.task")
-    parser.add_argument("--depth-model", choices=("depthpro2-s", "depthpro2-b", "depthpro2-l", "depthpro2-h"),
-                        default="depthpro2-s")
-    parser.add_argument("--camera", type=Path, help="JSON with calibrated camera intrinsics")
-    parser.add_argument("--pitch-deg", type=float, default=0, help="Camera tilt, positive down")
-    parser.add_argument("--roll-deg", type=float, default=0, help="Clockwise tilt when looking forward")
-    parser.add_argument("--max-persons", type=int, default=5)
     args = parser.parse_args()
-    if not args.pose_model.is_file():
-        parser.error(f"Pose model not found: {args.pose_model}. See README.md.")
-    if args.max_persons < 1:
-        parser.error("--max-persons must be positive")
-
-    from vision import Camera, Estimator
-
-    try:
-        camera = Camera(args.camera, args.pitch_deg, args.roll_deg)
-    except (OSError, KeyError, TypeError, ValueError) as exc:
-        parser.error(f"Invalid camera configuration: {exc}")
-    with Estimator(args.pose_model, args.depth_model, camera, args.max_persons) as estimate:
-        uvicorn.run(
-            create_app(estimate), host=args.host, port=args.port, http="h11", ws="websockets-sansio",
-            ws_max_size=MAX_WS_MESSAGE_BYTES, ws_per_message_deflate=False,
-        )
+    uvicorn.run(
+        create_app(), host=args.host, port=args.port, http="h11", ws="websockets-sansio",
+        ws_max_size=MAX_WS_MESSAGE_BYTES, ws_per_message_deflate=False,
+    )
 
 
 if __name__ == "__main__":
