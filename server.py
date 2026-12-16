@@ -2,6 +2,7 @@ import argparse
 import io
 import struct
 from pathlib import Path
+from uuid import uuid4
 
 import uvicorn
 from anyio import Lock, WouldBlock, fail_after
@@ -52,7 +53,9 @@ def create_app(estimate):
         content_type = request.headers.get("content-type", "").partition(";")[0]
         if content_type.strip().lower() != "image/jpeg":
             raise HTTPException(415, "Expected image/jpeg")
-        frame_id = request.headers.get("x-frame-id", "")
+        frame_id = request.headers.get("x-frame-id")
+        if frame_id is None:
+            frame_id = uuid4().hex
         if not frame_id or len(frame_id) > 128:
             raise HTTPException(400, "Expected X-Frame-Id (1-128 characters)")
         length = request.headers.get("content-length")
